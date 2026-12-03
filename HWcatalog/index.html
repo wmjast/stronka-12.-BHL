@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />   <!-- strona niejawna – bez indeksowania w wyszukiwarkach -->
+  <meta property="og:title" content="Katalog Hardware – Best Hacking League">
+  <meta property="og:description" content="Sprzęt dostępny dla drużyn podczas 12. BEST Hacking League.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://besthackingleague.pl/HWcatalog/">
+  <meta property="og:locale" content="pl_PL">
+  <title>Katalog Hardware | BEST Hacking League</title>
+  <link rel="icon" href="../logo/bhl_logo_black.png" type="image/png" />
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../styles.css?v=3">
+  <link rel="stylesheet" href="catalog.css?v=1">
+</head>
+<body>
+  <header>
+    <div class="header-content">
+      <a href="../"><img src="../logo/bhl_logo_with_blue.png" alt="Best Hacking League hackathon logo" class="logo" /></a>
+      <nav class="nav-menu">
+        <a href="../#wyzwania" data-en="Challenges" data-pl="Wyzwania">Wyzwania</a>
+        <a href="../#mentorzy" data-en="Mentors" data-pl="Mentorzy">Mentorzy</a>
+        <a href="../#partnerzy" data-en="Partners" data-pl="Partnerzy">Partnerzy</a>
+        <a href="../#faq" data-en="FAQ" data-pl="FAQ">FAQ</a>
+        <a href="../#kontakt" data-en="Contact" data-pl="Kontakt">Kontakt</a>
+      </nav>
+      <div class="social-icons-header">
+        <a href="https://www.facebook.com/BESTHACKINGLEAGUE" target="_blank"><img src="../icons/facebook_icon.png" alt="Facebook"></a>
+        <a href="https://www.instagram.com/best_hacking_league/" target="_blank"><img src="../icons/instagram_icon.png" alt="Instagram"></a>
+        <a href="https://www.linkedin.com/company/best-hacking-league/posts/?feedView=all" target="_blank"><img src="../icons/linkedin_icon.png" alt="Linkedin"></a>
+        <a href="https://discord.com/invite/D7KqZmH9pn" target="_blank"><img src="../icons/discord_icon.png" alt="Discord"></a>
+      </div>
+
+      <div class="registration-button">
+        <a href="https://forms.office.com/Pages/ResponsePage.aspx?id=nCJQO3jNiEWbz5e3Yp4vD7_ReZyk1Z9IlrUG9ZN9IqZUMEVIODlaSTUzUExIOFhGTk1JTUtLU0dRMy4u" target="_blank" data-en="Register!" data-pl="Zapisz się!">Zapisz się!</a>
+      </div>
+      <div class="language-switcher">
+        <img src="../flags/gb.png" alt="English" id="language-flag" />
+      </div>
+    </div>
+  </header>
+
+  <section class="section catalog-section" id="katalog">
+    <h2 data-en="Hardware Catalog" data-pl="Katalog Hardware">Katalog Hardware</h2>
+    <div id="catalog-filters" class="catalog-filters"></div>   <!-- przyciski kategorii generuje skrypt poniżej -->
+    <div id="catalog-products">
+      <p class="catalog-status" data-pl="Wczytywanie produktów…" data-en="Loading products…">Wczytywanie produktów…</p>
+    </div>
+  </section>
+
+<script src="../scripts/translator.js"></script>
+<script>
+// ===== Katalog HW – kafelki generowane bezpośrednio z excela productList/HWshop-catalog.xlsx =====
+// Excel nie zawiera kodów drużyn, więc przeglądarka czyta go wprost (bez PHP).
+// Kolumny rozpoznawane po nagłówkach z wiersza 1 – kolejność kolumn może się zmieniać.
+
+const CATALOG_XLSX = 'productList/HWshop-catalog.xlsx';   // względem folderu HWcatalog
+const CATALOG_PHOTO_DIR = 'productPhotos/';                // zdjęcie = ID produktu, np. HW-001.jpg
+const CATALOG_PHOTO_EXT = ['jpg', 'png', 'webp'];          // kolejno próbowane rozszerzenia
+const CATALOG_PHOTO_FALLBACK = '../HWshop/productPhotos/cegla-removebg-preview.png';   // zaślepka jak w sklepie
+
+const COLS = {   // nagłówek w excelu -> pole produktu
+  'ID': 'id', 'nazwa': 'name', 'kategoria': 'category',
+  'cena_pkt': 'price', 'stan_poczatkowy': 'stock', 'limit_na_druzyne': 'limit'
+};
+
+const CAT_EN = {   // angielskie nazwy kategorii; brak wpisu = nazwa z excela
+  'Płytki i mikrokontrolery': 'Boards & microcontrollers',
+  'Komunikacja i GPS': 'Communication & GPS',
+  'Czujniki i kamery': 'Sensors & cameras',
+  'Wyświetlacze i audio': 'Displays & audio',
+  'Napędy i wykonawcze': 'Motors & actuators',
+  'Zasilanie': 'Power',
+  'Prototypowanie i kable': 'Prototyping & cables'
+};
+
+const TC = {
+  pl: { all: 'Wszystkie', available: 'Dostępne', limit: 'Limit / drużyna', price: 'Cena',
+        none: 'Brak produktów do wyświetlenia.', loadError: 'Nie udało się wczytać katalogu.' },
+  en: { all: 'All', available: 'Available', limit: 'Limit / team', price: 'Price',
+        none: 'No products to display.', loadError: 'Could not load the catalog.' }
+};
+
+let catalog = [];          // produkty z excela
+let activeCat = null;      // wybrana kategoria (null = wszystkie)
+
+// Aktualny język z translator.js
+function catLang() {
+  return (typeof currentLang !== 'undefined' && currentLang === 'en') ? 'en' : 'pl';
+}
+
+// Zabezpieczenie tekstu z excela przed wstawieniem jako HTML
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// Odmiana „żeton” (1 żeton, 2 żetony, 5 żetonów) – tak samo jak w sklepie
+function tokens(n, lang) {
+  if (lang === 'en') return `${n} ${n === 1 ? 'token' : 'tokens'}`;
+  const d = n % 10, dd = n % 100;
+  const w = n === 1 ? 'żeton' : (d >= 2 && d <= 4 && (dd < 12 || dd > 14)) ? 'żetony' : 'żetonów';
+  return `${n} ${w}`;
+}
+
+function catName(cat, lang) {
+  return lang === 'en' ? (CAT_EN[cat] || cat) : cat;
+}
+
+// ---------- Odczyt xlsx (zip + XML) bez zewnętrznych bibliotek ----------
+
+// Rozpakowanie wszystkich plików z archiwum zip -> { ścieżka: tekst }
+async function unzip(buf) {
+  const dv = new DataView(buf);
+  let eocd = buf.byteLength - 22;
+  while (eocd >= 0 && dv.getUint32(eocd, true) !== 0x06054b50) eocd--;   // koniec katalogu centralnego
+  if (eocd < 0) throw new Error('To nie jest plik xlsx');
+  const count = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);   // początek katalogu centralnego
+  const dec = new TextDecoder();
+  const files = {};
+  for (let i = 0; i < count; i++) {
+    const method = dv.getUint16(p + 10, true);
+    const size = dv.getUint32(p + 20, true);
+    const nameLen = dv.getUint16(p + 28, true);
+    const skip = nameLen + dv.getUint16(p + 30, true) + dv.getUint16(p + 32, true);
+    const name = dec.decode(new Uint8Array(buf, p + 46, nameLen));
+    const loc = dv.getUint32(p + 42, true);   // nagłówek lokalny pliku
+    const start = loc + 30 + dv.getUint16(loc + 26, true) + dv.getUint16(loc + 28, true);
+    const raw = new Uint8Array(buf, start, size);
+    if (method === 0) files[name] = dec.decode(raw);   // bez kompresji
+    else if (method === 8) files[name] = await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    p += 46 + skip;
+  }
+  return files;
+}
+
+// Wiersze pierwszego arkusza jako tablice wartości
+function sheetRows(files) {
+  const xml = s => new DOMParser().parseFromString(s, 'application/xml');
+  const strings = files['xl/sharedStrings.xml']
+    ? [...xml(files['xl/sharedStrings.xml']).getElementsByTagName('si')].map(si =>
+        [...si.getElementsByTagName('t')].filter(t => t.parentNode.localName !== 'rPh').map(t => t.textContent).join(''))
+    : [];
+
+  // Pierwszy arkusz wg workbook.xml i jego relacji (jak w HWshop/api.php)
+  let path = 'xl/worksheets/sheet1.xml';
+  const sheet = xml(files['xl/workbook.xml']).getElementsByTagName('sheet')[0];
+  const rid = sheet && [...sheet.attributes].find(a => a.localName === 'id' && a.prefix)?.value;
+  const rel = rid && [...xml(files['xl/_rels/workbook.xml.rels']).getElementsByTagName('Relationship')].find(r => r.getAttribute('Id') === rid);
+  if (rel) {
+    const t = rel.getAttribute('Target').replace(/^\//, '');
+    path = t.startsWith('xl/') ? t : 'xl/' + t;
+  }
+
+  const colIdx = ref => [...ref.replace(/\d+/g, '')].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;   // "B12" -> 1
+  return [...xml(files[path]).getElementsByTagName('row')].map(row => {
+    const out = [];
+    for (const c of row.getElementsByTagName('c')) {
+      const type = c.getAttribute('t');
+      const v = c.getElementsByTagName('v')[0];
+      let val = null;
+      if (type === 'inlineStr') val = [...c.getElementsByTagName('t')].map(t => t.textContent).join('');
+      else if (v && type === 's') val = strings[Number(v.textContent)] ?? '';
+      else if (v && (type === 'str' || type === 'e')) val = v.textContent;
+      else if (v) val = isNaN(v.textContent) ? v.textContent : Number(v.textContent);
+      out[colIdx(c.getAttribute('r'))] = val;
+    }
+    return out;
+  });
+}
+
+// Zamiana wierszy arkusza na listę produktów (puste wiersze pomijane)
+function toProducts(rows) {
+  const head = (rows[0] || []).map(h => COLS[String(h ?? '').trim()]);
+  return rows.slice(1).map(r => {
+    const p = {};
+    head.forEach((key, i) => { if (key) p[key] = typeof r[i] === 'string' ? r[i].trim() : r[i]; });
+    return p;
+  }).filter(p => p.id && p.name);
+}
+
+// ---------- Kafelki ----------
+
+// Kolejne rozszerzenie zdjęcia, a na końcu zaślepka
+function photoFallback(img) {
+  const i = Number(img.dataset.extIdx) + 1;
+  if (i < CATALOG_PHOTO_EXT.length) {
+    img.dataset.extIdx = i;
+    img.src = CATALOG_PHOTO_DIR + encodeURIComponent(img.dataset.id) + '.' + CATALOG_PHOTO_EXT[i];
+  } else {
+    img.onerror = null;
+    img.src = CATALOG_PHOTO_FALLBACK;
+  }
+}
+
+function num(v) {
+  return v === null || v === undefined || v === '' ? '—' : esc(v);
+}
+
+// HTML jednego kafelka produktu
+function productCard(p, lang) {
+  const L = TC[lang];
+  const price = typeof p.price === 'number' ? tokens(p.price, lang) : num(p.price);
+  const soldOut = typeof p.stock === 'number' && p.stock <= 0 ? ' sold-out' : '';
+  return `
+    <div class="card catalog-card${soldOut}">
+      <img class="main-image catalog-image" loading="lazy"
+           src="${CATALOG_PHOTO_DIR + encodeURIComponent(p.id)}.${CATALOG_PHOTO_EXT[0]}"
+           data-id="${esc(p.id)}" data-ext-idx="0" onerror="photoFallback(this)" alt="${esc(p.name)}">
+      <span class="catalog-id">${esc(p.id)}</span>
+      <h3 class="catalog-name">${esc(p.name)}</h3>
+      <div class="catalog-stats">
+        <div class="catalog-stat catalog-stat-available">
+          <span class="catalog-stat-label">${L.available}</span>
+          <span class="catalog-stat-value">${num(p.stock)}</span>
+        </div>
+        <div class="catalog-stat catalog-stat-limit">
+          <span class="catalog-stat-label">${L.limit}</span>
+          <span class="catalog-stat-value">${num(p.limit)}</span>
+        </div>
+      </div>
+      <div class="catalog-price">${L.price}: <strong>${price}</strong></div>
+    </div>`;
+}
+
+// Przerysowanie filtrów i kafelków (także po zmianie języka)
+function renderCatalog() {
+  const lang = catLang();
+  const box = document.getElementById('catalog-products');
+  const filters = document.getElementById('catalog-filters');
+
+  if (!catalog.length) {
+    filters.innerHTML = '';
+    box.innerHTML = `<p class="catalog-status">${TC[lang].none}</p>`;
+    return;
+  }
+
+  // Grupowanie wg kategorii w kolejności pierwszego wystąpienia w excelu
+  const groups = [];
+  catalog.forEach(p => {
+    const cat = p.category || '—';
+    let g = groups.find(x => x.name === cat);
+    if (!g) groups.push(g = { name: cat, items: [] });
+    g.items.push(p);
+  });
+  if (activeCat && !groups.some(g => g.name === activeCat)) activeCat = null;   // kategoria zniknęła z excela
+
+  const chip = (cat, label, n) =>
+    `<button type="button" class="catalog-filter${cat === activeCat ? ' active' : ''}" data-cat="${esc(cat ?? '')}">${esc(label)} <span>${n}</span></button>`;
+  filters.innerHTML = chip(null, TC[lang].all, catalog.length)
+    + groups.map(g => chip(g.name, catName(g.name, lang), g.items.length)).join('');
+
+  box.innerHTML = groups.filter(g => !activeCat || g.name === activeCat).map(g => `
+    <h3 class="catalog-category">${esc(catName(g.name, lang))}</h3>
+    <div class="catalog-cards">
+      ${g.items.map(p => productCard(p, lang)).join('')}
+    </div>`).join('');
+}
+
+// Pobranie i odczyt excela
+async function loadCatalog() {
+  const box = document.getElementById('catalog-products');
+  try {
+    const res = await fetch(CATALOG_XLSX, { cache: 'no-cache' });   // zawsze sprawdza, czy excel się zmienił
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    catalog = toProducts(sheetRows(await unzip(await res.arrayBuffer())));
+    renderCatalog();
+  } catch (err) {
+    console.error('Katalog HW:', err);
+    box.innerHTML = `<p class="catalog-status">${TC[catLang()].loadError}</p>
+      <p class="catalog-status">(${esc(err.message || err)})</p>`;
+  }
+}
+
+// Filtrowanie po kliknięciu w kategorię
+document.getElementById('catalog-filters').addEventListener('click', e => {
+  const btn = e.target.closest('.catalog-filter');
+  if (!btn) return;
+  activeCat = btn.dataset.cat || null;
+  renderCatalog();
+});
+
+document.getElementById('language-flag').addEventListener('click', () => { if (catalog.length) renderCatalog(); });   // translator.js zmienia język wcześniej, tu tylko przerysowanie
+
+loadCatalog();
+</script>
+</body>
+</html>
